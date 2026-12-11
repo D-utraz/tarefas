@@ -75,7 +75,14 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChang
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // COLE_AQUI: substitua o objeto abaixo pelo firebaseConfig do console do Firebase
-const firebaseConfig = {};
+const firebaseConfig = {
+  apiKey: "AIzaSyBsW-uRmXOHyPhf4jc2K1McBEJnxHxg-Yg",
+  authDomain: "tarefas-52908.firebaseapp.com",
+  projectId: "tarefas-52908",
+  storageBucket: "tarefas-52908.firebasestorage.app",
+  messagingSenderId: "424068899783",
+  appId: "1:424068899783:web:58bf105ea30b20a6992fe2"
+};
 
 const $=id=>document.getElementById(id), uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
