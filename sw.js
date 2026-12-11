@@ -1,7 +1,7 @@
 // Stale-while-revalidate para o shell do app, SDK do Firebase e fontes.
 // Tráfego do Firestore/Auth (googleapis) nunca é interceptado.
-const CACHE = 'tarefas-v1';
-const ok = u => u.origin === location.origin || u.href.startsWith('https://www.gstatic.com/firebasejs/') || /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname);
+const CACHE = 'tarefas-v2';
+const ok = u => u.origin === location.origin || u.href.startsWith('https://www.gstatic.com/firebase/') || /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname);
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png']))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
