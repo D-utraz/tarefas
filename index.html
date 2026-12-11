@@ -19,7 +19,7 @@ main{max-width:560px;margin:0 auto;padding:1.5rem 1.25rem 3rem}
 .day{display:flex;align-items:center;justify-content:space-between;margin-bottom:1.25rem}
 .day h1{font-size:1.25rem;margin:0}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:.4rem .8rem;border-radius:999px;cursor:pointer}
-button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .sum{display:flex;align-items:center;gap:1.25rem;margin-bottom:1.5rem}
 .sum svg{width:96px;height:96px;transform:rotate(-90deg)}
 .sum circle{fill:none;stroke-width:12}
@@ -29,10 +29,22 @@ input[type=text]{font:inherit;color:inherit;background:transparent;border:none;b
 input[type=text]:hover,input[type=text]:focus{border-bottom-color:var(--line);outline:none}
 .new input{border:1px solid var(--line);border-radius:999px;padding:.5rem .9rem;background:var(--card)}
 .new{display:flex;gap:.5rem;margin-bottom:1.25rem}
+#searchBox{display:flex;gap:.5rem;margin-bottom:1rem}
+#searchBox input{flex:1;min-width:0;border:1px solid var(--line);border-radius:999px;padding:.5rem .9rem;background:var(--card)}
 .task{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.9rem 1rem;margin-bottom:.9rem}
 .task.full{border-color:var(--ok)}
-.th{display:flex;gap:.5rem;align-items:center}
-.th input{font-weight:700;font-size:1.05rem}
+.task.priority-high{border-left:4px solid var(--acc)}
+.task.priority-low{border-left:4px solid var(--soft)}
+.th{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.th input{font-weight:700;font-size:1.05rem;flex:1;min-width:8rem}
+.drag-handle{padding:.25rem .5rem;cursor:grab;touch-action:none}
+.drag-handle:active{cursor:grabbing}
+.task-tools{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin-top:.45rem}
+.task-tools label,.task-date{font-size:.82rem;color:var(--soft)}
+.priority{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.25rem .4rem}
+.order-tools{display:flex;gap:.3rem;margin-left:auto}
+.order-tools button{padding:.2rem .55rem}
+.task-notes{display:block;width:100%;min-height:5rem;margin:.6rem 0;padding:.65rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;resize:vertical}
 .bar{height:5px;background:var(--line);border-radius:3px;margin:.5rem 0 .6rem;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--acc);transition:width .25s}
 .task.full .bar i{background:var(--ok)}
@@ -59,6 +71,7 @@ footer{margin-top:2rem;text-align:center}
 <section id="login"><h1>Tarefas de bolso</h1><p class="muted" id="loginMsg">Entre para sincronizar suas tarefas entre aparelhos.</p><button id="signin">Entrar com Google</button></section>
 <main id="app" hidden>
 <div class="day"><button id="prev" aria-label="Dia anterior">‹</button><h1 id="date"></h1><button id="next" aria-label="Próximo dia">›</button></div>
+<div id="searchBox" hidden><input id="searchInput" type="text" placeholder="Buscar tarefas, etapas e notas" aria-label="Buscar"><button id="closeSearch" type="button">Fechar</button></div>
 <div class="sum">
 <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" stroke="var(--line)"/><circle id="ring" cx="60" cy="60" r="50" stroke="var(--ok)" stroke-linecap="round"/></svg>
 <div><div id="pct">0%</div><div class="muted" id="sub"></div></div>
@@ -74,7 +87,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// COLE_AQUI: substitua o objeto abaixo pelo firebaseConfig do console do Firebase
 const firebaseConfig = {
   apiKey: "AIzaSyBsW-uRmXOHyPhf4jc2K1McBEJnxHxg-Yg",
   authDomain: "tarefas-52908.firebaseapp.com",
@@ -88,49 +100,133 @@ const $=id=>document.getElementById(id), uid=()=>Date.now().toString(36)+Math.ra
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 let S={tasks:[]};
 let day=new Date(); day.setHours(12,0,0,0);
-let userId=null, db=null, synced=new Map(), unsub=null;
-// Diff contra o último estado sincronizado: grava só as tarefas que mudaram (1 doc por tarefa)
+let userId=null, db=null, synced=new Map(), unsub=null, searchQuery='';
+const priorityOf=t=>['low','normal','high'].includes(t.priority)?t.priority:'normal';
+const orderOf=t=>Number.isFinite(t.order)?t.order:S.tasks.indexOf(t);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const prog=t=>t.steps.length?t.steps.filter(s=>s.done).length/t.steps.length:0;
+const C=2*Math.PI*50; $('ring').style.strokeDasharray=C;
+
 const save=()=>{ if(!userId) return;
   const cur=new Map(S.tasks.map(t=>[t.id,JSON.stringify(t)]));
   cur.forEach((j,id)=>{ if(synced.get(id)!==j) setDoc(doc(db,'users',userId,'tasks',id),JSON.parse(j)).catch(console.error) });
   synced.forEach((_,id)=>{ if(!cur.has(id)) deleteDoc(doc(db,'users',userId,'tasks',id)).catch(console.error) });
-  synced=cur; };
-const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const prog=t=>t.steps.length?t.steps.filter(s=>s.done).length/t.steps.length:0;
-const C=2*Math.PI*50; $('ring').style.strokeDasharray=C;
+  synced=cur;
+};
+
+function ordered(tasks){
+  return tasks.slice().sort((a,b)=>a.day.localeCompare(b.day)||orderOf(a)-orderOf(b));
+}
+
+function normalizeDayOrder(tasks){
+  tasks.forEach((t,i)=>t.order=i);
+}
+
+function moveTask(id,delta){
+  const tasks=S.tasks.filter(t=>t.day===key(day)).sort((a,b)=>orderOf(a)-orderOf(b));
+  const from=tasks.findIndex(t=>t.id===id), to=from+delta;
+  if(from<0||to<0||to>=tasks.length)return;
+  [tasks[from],tasks[to]]=[tasks[to],tasks[from]];
+  normalizeDayOrder(tasks); save(); render();
+}
+
+function moveTaskBefore(id,targetId){
+  const tasks=S.tasks.filter(t=>t.day===key(day)).sort((a,b)=>orderOf(a)-orderOf(b));
+  const from=tasks.findIndex(t=>t.id===id), target=tasks.findIndex(t=>t.id===targetId);
+  if(from<0||target<0||from===target)return;
+  const [moved]=tasks.splice(from,1);
+  tasks.splice(tasks.findIndex(t=>t.id===targetId),0,moved);
+  normalizeDayOrder(tasks); save(); render();
+}
 
 function render(){
-  const k=key(day), today=key(new Date()), list=S.tasks.filter(t=>t.day===k);
-  $('date').textContent=k===today?'Hoje':day.toLocaleDateString('pt-BR',{weekday:'short',day:'numeric',month:'short'});
-  const all=list.flatMap(t=>t.steps), done=all.filter(s=>s.done).length, p=all.length?done/all.length:0;
+  const k=key(day), today=key(new Date());
+  let list;
+  if(searchQuery){
+    const q=searchQuery.toLocaleLowerCase('pt-BR');
+    list=ordered(S.tasks.filter(t=>
+      (t.name||'').toLocaleLowerCase('pt-BR').includes(q)||
+      (t.notes||'').toLocaleLowerCase('pt-BR').includes(q)||
+      (t.steps||[]).some(s=>(s.name||'').toLocaleLowerCase('pt-BR').includes(q))
+    ));
+    $('date').textContent='Resultados da busca';
+  }else{
+    list=S.tasks.filter(t=>t.day===k).sort((a,b)=>orderOf(a)-orderOf(b));
+    $('date').textContent=k===today?'Hoje':day.toLocaleDateString('pt-BR',{weekday:'short',day:'numeric',month:'short'});
+  }
+  const all=list.flatMap(t=>t.steps||[]), done=all.filter(s=>s.done).length, p=all.length?done/all.length:0;
   $('pct').textContent=Math.round(p*100)+'%';
-  $('sub').textContent=all.length?`${done} de ${all.length} etapas · ${list.filter(t=>t.steps.length&&prog(t)===1).length} de ${list.length} tarefas`:'Nenhuma etapa ainda';
+  $('sub').textContent=all.length?`${done} de ${all.length} etapas · ${list.filter(t=>t.steps?.length&&prog(t)===1).length} de ${list.length} tarefas`:'Nenhuma etapa ainda';
   $('ring').style.strokeDashoffset=C*(1-p);
-  $('tasks').innerHTML=list.length?'':'<p class="empty">Dia livre. Adicione a primeira tarefa acima.</p>';
-  list.forEach(t=>{
-    const el=document.createElement('div'); el.className='task'+(t.steps.length&&prog(t)===1?' full':'');
-    el.innerHTML=`<div class="th"><input type="text" value="${esc(t.name)}" aria-label="Nome da tarefa">${k<today&&prog(t)<1?'<button data-mv>Mover p/ hoje</button>':''}<button class="x" data-del aria-label="Excluir tarefa">✕</button></div>
+  $('tasks').innerHTML=list.length?'':'<p class="empty">'+(searchQuery?'Nenhuma tarefa encontrada.':'Dia livre. Adicione a primeira tarefa acima.')+'</p>';
+
+  list.forEach((t,index)=>{
+    t.steps=t.steps||[];
+    const priority=priorityOf(t);
+    const canReorder=!searchQuery&&t.day===k;
+    const el=document.createElement('div');
+    el.className='task'+(t.steps.length&&prog(t)===1?' full':'')+' priority-'+priority;
+    el.innerHTML=`<div class="th">
+        ${canReorder?'<button class="drag-handle" type="button" draggable="true" aria-label="Arraste para reordenar">↕</button>':''}
+        <input type="text" value="${esc(t.name)}" aria-label="Nome da tarefa">
+        ${!searchQuery&&t.day<today&&prog(t)<1?'<button data-mv type="button">Mover p/ hoje</button>':''}
+        <button class="x" data-del type="button" aria-label="Excluir tarefa">✕</button>
+        <button type="button" data-notes aria-expanded="false">Notas</button>
+      </div>
+      ${searchQuery?`<div class="task-tools"><button type="button" data-open-day class="task-date">Dia: ${esc(t.day)}</button></div>`:''}
+      <div class="task-tools">
+        <label>Prioridade
+          <select class="priority" aria-label="Prioridade da tarefa">
+            <option value="low"${priority==='low'?' selected':''}>Baixa</option>
+            <option value="normal"${priority==='normal'?' selected':''}>Normal</option>
+            <option value="high"${priority==='high'?' selected':''}>Alta</option>
+          </select>
+        </label>
+        ${canReorder?`<div class="order-tools"><button type="button" data-up aria-label="Mover para cima" ${index===0?'disabled':''}>↑</button><button type="button" data-down aria-label="Mover para baixo" ${index===list.length-1?'disabled':''}>↓</button></div>`:''}
+      </div>
+      <textarea class="task-notes" data-notes-field hidden placeholder="Notas da tarefa" aria-label="Notas da tarefa">${esc(t.notes||'')}</textarea>
       <div class="bar"><i style="width:${prog(t)*100}%"></i></div>
-      ${t.steps.map(s=>`<div class="step${s.done?' done':''}" data-s="${s.id}"><input type="checkbox" ${s.done?'checked':''} aria-label="Concluída"><input type="text" value="${esc(s.name)}" aria-label="Etapa"><button class="x" aria-label="Excluir etapa">✕</button></div>`).join('')}
+      ${t.steps.map(s=>`<div class="step${s.done?' done':''}" data-s="${esc(s.id)}"><input type="checkbox" ${s.done?'checked':''} aria-label="Concluída"><input type="text" value="${esc(s.name)}" aria-label="Etapa"><button class="x" type="button" aria-label="Excluir etapa">✕</button></div>`).join('')}
       <form class="add"><input type="text" placeholder="+ etapa" aria-label="Nova etapa"></form>`;
+    el.dataset.t=t.id;
+
     el.querySelector('.th input').onchange=e=>{t.name=e.target.value.trim()||t.name;save();render()};
-    const mv=el.querySelector('[data-mv]'); if(mv) mv.onclick=()=>{t.day=today;save();render()};
+    const noteBtn=el.querySelector('[data-notes]'), noteField=el.querySelector('[data-notes-field]');
+    noteBtn.onclick=()=>{noteField.hidden=!noteField.hidden;noteBtn.setAttribute('aria-expanded',String(!noteField.hidden));noteBtn.textContent=noteField.hidden?'Notas':'Ocultar notas';if(!noteField.hidden)noteField.focus()};
+    noteField.onchange=e=>{t.notes=e.target.value;save()};
+    el.querySelector('.priority').onchange=e=>{t.priority=e.target.value;save();render()};
+    const openDay=el.querySelector('[data-open-day]');
+    if(openDay)openDay.onclick=()=>{day=new Date(t.day+'T12:00:00');searchQuery='';$('searchInput').value='';$('searchBox').hidden=true;render();requestAnimationFrame(()=>{const card=[...document.querySelectorAll('.task')].find(x=>x.dataset.t===t.id);card?.scrollIntoView({block:'center'})})};
+
+    const mv=el.querySelector('[data-mv]');
+    if(mv)mv.onclick=()=>{t.day=today;save();render()};
     el.querySelector('[data-del]').onclick=()=>{if(!t.steps.length||el.dataset.c){S.tasks=S.tasks.filter(x=>x!==t);save();render()}else{el.dataset.c=1;el.querySelector('[data-del]').textContent='Excluir?'}};
+
+    const up=el.querySelector('[data-up]'),down=el.querySelector('[data-down]');
+    if(up)up.onclick=()=>moveTask(t.id,-1);
+    if(down)down.onclick=()=>moveTask(t.id,1);
+
+    const drag=el.querySelector('.drag-handle');
+    if(drag){
+      drag.ondragstart=e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'};
+      el.ondragover=e=>e.preventDefault();
+      el.ondrop=e=>{e.preventDefault();const id=e.dataTransfer.getData('text/plain');if(id)moveTaskBefore(id,t.id)};
+    }
+
     el.querySelectorAll('.step').forEach(row=>{
       const s=t.steps.find(s=>s.id===row.dataset.s);
       row.querySelector('[type=checkbox]').onchange=e=>{s.done=e.target.checked;s.at=s.done?key(new Date()):null;save();render()};
       row.querySelector('[type=text]').onchange=e=>{s.name=e.target.value.trim()||s.name;save();render()};
       row.querySelector('.x').onclick=()=>{t.steps=t.steps.filter(x=>x!==s);save();render()};
     });
-    el.querySelector('.add').onsubmit=e=>{e.preventDefault();const v=e.target[0].value.trim();if(!v)return;t.steps.push({id:uid(),name:v,done:false,at:null});save();render();
-      document.querySelector(`[data-t="${t.id}"] .add input`)?.focus()};
-    el.dataset.t=t.id; $('tasks').appendChild(el);
+
+    el.querySelector('.add').onsubmit=e=>{e.preventDefault();const v=e.target[0].value.trim();if(!v)return;t.steps.push({id:uid(),name:v,done:false,at:null});save();render();document.querySelector(`[data-t="${t.id}"] .add input`)?.focus()};
+    $('tasks').appendChild(el);
   });
   charts(list);
 }
 
 function charts(list){
-  // barras horizontais por tarefa
   if(!list.length){$('byTask').innerHTML='<p class="empty">Sem tarefas neste dia.</p>'}
   else{const h=list.length*30+6;
     $('byTask').innerHTML=`<svg viewBox="0 0 400 ${h}">${list.map((t,i)=>{const y=i*30+4,w=prog(t)*220;
@@ -138,40 +234,57 @@ function charts(list){
       <rect x="140" y="${y+4}" width="220" height="14" rx="7" fill="var(--line)"/>
       <rect x="140" y="${y+4}" width="${w}" height="14" rx="7" fill="${prog(t)===1?'var(--ok)':'var(--acc)'}"/>
       <text x="400" y="${y+15}" text-anchor="end">${Math.round(prog(t)*100)}%</text>`}).join('')}</svg>`}
-  // colunas: etapas concluídas por dia (data em que foi marcada)
   const days=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d});
-  const counts=days.map(d=>S.tasks.flatMap(t=>t.steps).filter(s=>s.done&&s.at===key(d)).length);
-  const max=Math.max(1,...counts), bw=40, gap=(400-7*bw)/6;
+  const counts=days.map(d=>S.tasks.flatMap(t=>t.steps||[]).filter(s=>s.done&&s.at===key(d)).length);
+  const max=Math.max(1,...counts),bw=40,gap=(400-7*bw)/6;
   $('week').innerHTML=`<svg viewBox="0 0 400 150">${counts.map((c,i)=>{const x=i*(bw+gap),hh=c/max*100;
     return `<rect x="${x}" y="${115-hh}" width="${bw}" height="${hh}" rx="6" fill="${i===6?'var(--ok)':'var(--acc)'}" opacity="${c?1:.25}"/>
     <text x="${x+bw/2}" y="${108-hh}" text-anchor="middle">${c||''}</text>
     <text x="${x+bw/2}" y="138" text-anchor="middle">${days[i].toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')}</text>`}).join('')}</svg>`;
 }
 
-$('newTask').onsubmit=e=>{e.preventDefault();const v=$('nt').value.trim();if(!v)return;
-  S.tasks.push({id:uid(),day:key(day),name:v,steps:[]});$('nt').value='';save();render()};
+$('newTask').onsubmit=e=>{
+  e.preventDefault();const v=$('nt').value.trim();if(!v)return;
+  const sameDay=S.tasks.filter(t=>t.day===key(day));
+  const nextOrder=Math.max(-1,...sameDay.map(t=>Number.isFinite(t.order)?t.order:-1))+1;
+  S.tasks.push({id:uid(),day:key(day),name:v,notes:'',priority:'normal',order:nextOrder,steps:[]});
+  $('nt').value='';searchQuery='';$('searchInput').value='';$('searchBox').hidden=true;save();render()
+};
 $('prev').onclick=()=>{day.setDate(day.getDate()-1);render()};
 $('next').onclick=()=>{day.setDate(day.getDate()+1);render()};
-if(!firebaseConfig.apiKey){ $('loginMsg').textContent='Falta configurar o firebaseConfig no index.html.'; $('signin').hidden=true; }
+
+function openSearch(){ $('searchBox').hidden=false; $('searchInput').focus() }
+$('searchInput').oninput=e=>{searchQuery=e.target.value.trim();render()};
+$('closeSearch').onclick=()=>{$('searchBox').hidden=true;$('searchInput').value='';searchQuery='';render()};
+document.addEventListener('keydown',e=>{
+  const typing=e.target.matches('input,textarea,select,[contenteditable="true"]');
+  if(typing)return;
+  if(e.key==='n'||e.key==='N'){e.preventDefault();$('nt').focus()}
+  else if(e.key==='/'){e.preventDefault();openSearch()}
+  else if(e.key==='ArrowLeft'){e.preventDefault();day.setDate(day.getDate()-1);render()}
+  else if(e.key==='ArrowRight'){e.preventDefault();day.setDate(day.getDate()+1);render()}
+});
+
+if(!firebaseConfig.apiKey){$('loginMsg').textContent='Falta configurar o firebaseConfig no index.html.';$('signin').hidden=true}
 else{
-  const app=initializeApp(firebaseConfig), auth=getAuth(app);
+  const app=initializeApp(firebaseConfig),auth=getAuth(app);
   db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
   $('signin').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>$('loginMsg').textContent='Não foi possível entrar: '+e.code);
   $('signout').onclick=()=>signOut(auth);
   onAuthStateChanged(auth,u=>{
-    unsub&&unsub(); userId=u?u.uid:null; S.tasks=[]; synced=new Map();
-    $('login').hidden=!!u; $('app').hidden=!u;
-    if(!u) return;
+    unsub&&unsub();userId=u?u.uid:null;S.tasks=[];synced=new Map();
+    $('login').hidden=!!u;$('app').hidden=!u;
+    if(!u)return;
     render();
     unsub=onSnapshot(collection(db,'users',userId,'tasks'),snap=>{
-      const tasks=snap.docs.map(d=>d.data());   // ids começam com Date.now() em base36: ordem do doc id = ordem de criação
+      const tasks=snap.docs.map(d=>d.data());
       synced=new Map(tasks.map(t=>[t.id,JSON.stringify(t)]));
-      if(JSON.stringify(tasks)===JSON.stringify(S.tasks)) return; // eco da própria escrita: não re-renderiza
-      S.tasks=tasks; render();
-    });
-  });
+      if(JSON.stringify(tasks)===JSON.stringify(S.tasks))return;
+      S.tasks=tasks;render()
+    })
+  })
 }
-if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js');
 </script>
 </body>
 </html>
